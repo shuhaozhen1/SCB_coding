@@ -1,0 +1,17 @@
+{
+  "patients": 312,
+  "visits": 1945,
+  "followup": {
+    "visits_through_day_3000": 1790,
+    "baseline_only": 27,
+    "with_followup": 285,
+    "median_days_to_first_followup": 186.0,
+    "missing_alkaline_phosphatase": 49,
+    "deaths": 116,
+    "transplants": 28,
+    "censored": 71,
+    "later": 97
+  },
+  "vcm_visits": 1741,
+  "scalar_visits": 1790
+}

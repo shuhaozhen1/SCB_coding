@@ -1,0 +1,19 @@
+k,coefficient,method,AW,positive_days,negative_days
+1,Intercept,Proposed,0.7656678680136851,0--2670,
+1,Intercept,CLZ normalized,0.6286148179465579,0--2775,
+1,Intercept,CLZ raw,0.8469739250198275,"0--2235, 2280--2385",
+2,D-penicillamine,Proposed,0.9725669457278054,,
+2,D-penicillamine,CLZ normalized,0.8201654343495935,,
+2,D-penicillamine,CLZ raw,1.0745751123467788,,
+3,Edema (standardized),Proposed,0.5309302708145357,"60--300, 735--1290, 1515--1875, 2310--2775",
+3,Edema (standardized),CLZ normalized,0.4724338812067241,"15--375, 735--1395, 1515--1860, 2265--2775",2985--3000
+3,Edema (standardized),CLZ raw,0.6035847448716954,"0--615, 735--1320",
+4,Albumin (standardized),Proposed,0.664285895874158,,"0--285, 660--690"
+4,Albumin (standardized),CLZ normalized,0.5954537170624931,,"0--300, 420--600, 660--720, 2970--3000"
+4,Albumin (standardized),CLZ raw,0.7874559221536297,,0--720
+5,Prothrombin time (standardized),Proposed,0.7233281343462373,"0--570, 1080--1755, 1800--2130",
+5,Prothrombin time (standardized),CLZ normalized,0.6284258113639504,"0--420, 480--495, 1095--2175",
+5,Prothrombin time (standardized),CLZ raw,0.8194724233064677,"0--570, 1140--1725",
+6,Log alkaline phosphatase (standardized),Proposed,0.5609026791087729,0--2925,
+6,Log alkaline phosphatase (standardized),CLZ normalized,0.48673858937886766,0--2970,
+6,Log alkaline phosphatase (standardized),CLZ raw,0.6535384488671007,0--2445,

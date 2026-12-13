@@ -1,8 +1,7 @@
-"""Portable entry to the current paper's frozen numerical methods and seeds.
+"""Simulation models, random streams and calibration for the manuscript.
 
-The engines copied alongside this file are unchanged. Historical production
-runners are deliberately excluded: their machine-specific checkpoint protocols
-are replaced by the portable driver at ../reproduce.py.
+The coefficient comparisons use normalized CLZ moments. The independent
+scalar evaluation sample uses stage 3. See ../reproduce.py for the CLI.
 """
 from __future__ import annotations
 import json
@@ -10,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from scb_core import LocalLinear, bandwidth
 from optimized_vcm_engine import multiplier_band
-from optimized_clz_fit import clz_fit
+from normalized_clz import normalized_clz_fit
 from optimized_clz_loso import loso_select
 from optimized_cai_hu import cai_hu
 from coordinate_mean_engine import CoordinateMeanFit
@@ -83,25 +82,40 @@ def one(job):
         row['comparator']=None
         return row
     p={'single':2,'joint':5,'scalar':1}[scenario]
-    model,xi,ref_rng=generate_vcm(n,m,p,law,rep)
+    # The scalar evaluation stream is independent of its sensitivity sample.
+    row['stage']=3 if p==1 else 2
+    model,xi,ref_rng=generate_vcm(n,m,p,law,rep,stage=row['stage'])
     scale=SCALES[p][m];h=bandwidth(model.counts)*scale
     try:
         fit=multiplier_band(model,GRID,h,B=2000,components=[1] if p==2 else list(range(p)),multipliers=xi)
         proposed=summarize_band(fit,p,GRID)
+        if not np.isfinite([proposed['q'],proposed['aw'],proposed['observed_maximum']]).all() or proposed['aw']<=0:
+            raise FloatingPointError('Invalid multiplier band')
+        if p>1:
+            proposed['min_eigenvalue']=fit['min_eigenvalue']
     except (np.linalg.LinAlgError,FloatingPointError) as err:proposed=failed(p,err)
     row['proposed']=[dict(proposed,h=h,scale=scale)]
     if p==1:
         try:
             beta,se,q,J=cai_hu(model,GRID,ref_rng,2000)
+            if not (np.isfinite(se).all() and (se>0).all() and np.isfinite(q) and np.isfinite(beta).all()):
+                raise FloatingPointError('Invalid spline band')
             statistic=float(np.max(abs(beta-truth(GRID,1)[:,0])/se))
             row['comparator']=dict(p=1,cp=int(statistic<=q),aw=float(np.mean(2*q*se)),q=q,J=J,observed_maximum=statistic,failure='')
         except (np.linalg.LinAlgError,FloatingPointError) as err:row['comparator']=failed(1,err)
     else:
         try:
             hc,losses=loso_select(model,H);index=int(np.argmin(losses));level=.95 if p==2 else .99
-            q=critical_values()[n,m,index,level];beta,se,_,b=clz_fit(model,GRID,hc)
+            q=critical_values()[n,m,index,level]
+            beta,se,_=normalized_clz_fit(model,GRID,hc)
             columns=[1] if p==2 else list(range(p));statistic=float(np.max(abs(beta[:,columns]-truth(GRID,p)[:,columns])/se[:,columns]))
-            row['comparator']=dict(p=p,cp=int(statistic<=q),aw=float(np.mean(2*q*se[:,columns])),q=q,h=hc,h_index=index,b=b,c=hc,d=hc,critical_level=level,observed_maximum=statistic,cv_losses=[float(x) if np.isfinite(x) else None for x in losses],failure='')
+            row['comparator']=dict(
+                p=p,cp=int(statistic<=q),aw=float(np.mean(2*q*se[:,columns])),
+                q=q,h=hc,h_index=index,c=hc,d=hc,critical_level=level,
+                observed_maximum=statistic,
+                cv_losses=[float(x) if np.isfinite(x) else None for x in losses],
+                invalid_cv_candidates=np.flatnonzero(~np.isfinite(losses)).tolist(),
+                failure='')
         except (np.linalg.LinAlgError,FloatingPointError) as err:row['comparator']=failed(p,err)
     return row
 

@@ -18,7 +18,7 @@ def panel(ax,arrays,coordinate,title):
     t = arrays['grid']
     ax.fill_between(t,arrays['lower'][:,coordinate],arrays['upper'][:,coordinate],
                     color=FILL,linewidth=0,zorder=1)
-    # Smooth analytic true curve; band and estimate still connect the51 fitted points.
+    # The band and estimate connect the 51 fitted points.
     ax.plot(arrays['visual_grid'],arrays['visual_truth'][:,coordinate],
             color='black',linewidth=1.15,zorder=3)
     ax.plot(t,arrays['estimate'][:,coordinate],color=BLUE,linewidth=1.05,
@@ -30,7 +30,7 @@ def panel(ax,arrays,coordinate,title):
     ax.set_xlabel(r'$t$',labelpad=2)
     ax.margins(y=.08)
     ax.spines[['top','right']].set_visible(False)
-    ax.tick_params(length=2.5)
+    ax.tick_params(length=2.5, labelsize=7)
     ax.grid(axis='y',color='.90',linewidth=.45)
     ax.set_axisbelow(True)
 
@@ -40,9 +40,11 @@ def legend(fig):
                         Line2D([],[],color=BLUE,linewidth=1.05,linestyle=(0,(4,2.3)),label='Local linear estimate'),
                         Patch(facecolor=FILL,edgecolor='none',label='Nominal 95% joint band')],
                loc='lower center',bbox_to_anchor=(.5,.005),ncol=3,frameon=False,
-               handlelength=2.4,columnspacing=1.7)
+               handlelength=2.4,columnspacing=1.7,fontsize=7.3)
 
 
+@plt.rc_context({'mathtext.fontset': 'dejavuserif', 'axes.linewidth': .6,
+                 'xtick.major.width': .6, 'ytick.major.width': .6})
 def draw_simulation(stem,arrays,metadata):
     if metadata['p']==5:
         fig = plt.figure(figsize=(6.4,3.8))
@@ -64,7 +66,11 @@ def pbc_data_illustration(path):
     import pandas as pd
     from analyze_pbc import prepare
     raw=pd.read_csv(ROOT/'data/pbcseq.csv');d,model,_,_=prepare(raw,3000,1)
-    with plt.rc_context({'font.family':'serif','font.size':12,'axes.titlesize':12,'axes.spines.top':False,'axes.spines.right':False,'pdf.fonttype':42}):
+    # The schedule figure uses 12 pt labels and ticks independently of the
+    # 8 pt defaults set for the preceding band figures.
+    with plt.rc_context({'font.family':'serif','font.size':12,'axes.titlesize':12,
+                         'axes.labelsize':12,'xtick.labelsize':12,'ytick.labelsize':12,
+                         'axes.spines.top':False,'axes.spines.right':False,'pdf.fonttype':42}):
         fig,ax=plt.subplots(1,3,figsize=(10.5,3.3));rng=np.random.default_rng(710)
         for subject in rng.choice(d.id.unique(),60,replace=False):
             di=d.loc[d.id==subject].sort_values('day');ax[0].plot(di.day,np.log(di.bili),c='.65',lw=.5,alpha=.65)
@@ -99,13 +105,17 @@ def figures(output,regenerate=False):
 
 def realdata(output):
     output.mkdir(parents=True,exist_ok=True)
+    from pbc_results import rebuild_pbc_table
     import analyze_pbc_comparisons as pbc
     pbc.OUT=output;pbc.CLZ_BANDWIDTH_RULE='matched';pbc.MEAN_BANDWIDTH_SCALE=1.25
     pbc.run()
     for stem in ['pbc_vcm_comparison','pbc_scalar_mean_comparison','pbc_joint_mean_comparison']:
         with np.load(output/(stem+'.npz')) as actual,np.load(ROOT/'reference/plotdata'/(stem+'.npz')) as expected:
-            for key in ['grid','proposed_estimate','proposed_se','proposed_q','comparator_estimate','comparator_se','comparator_q']:
+            for key in expected.files:
                 np.testing.assert_allclose(actual[key],expected[key],rtol=5e-7,atol=5e-8,err_msg=stem+': '+key)
+                if key.endswith(('_lower','_upper')):
+                    np.testing.assert_array_equal(np.sign(actual[key]),np.sign(expected[key]),err_msg=stem+': '+key)
+    rebuild_pbc_table(output,output/'pbc_vcm_comparison.npz')
     pbc_data_illustration(output/'pbc_data_illustration.pdf')
-    (output/'reproduction-verification.json').write_text(json.dumps(dict(passed=True,analyses=3,grid_points=201,B=10000,CLZ_bandwidth='matched',mean_bandwidth_scale=1.25,rtol=5e-7,atol=5e-8),indent=2)+'\n')
-    print('All three real-data analyses reproduced the retained numerical curves and critical values.',flush=True)
+    (output/'reproduction-verification.json').write_text(json.dumps(dict(passed=True,analyses=3,grid_points=201,B=10000,CLZ_bandwidth='matched',CLZ_main='normalized',CLZ_sensitivity='raw',table_5_identical=True,mean_bandwidth_scale=1.25,rtol=5e-7,atol=5e-8),indent=2)+'\n')
+    print('Reproduced all three PBC analyses, both CLZ calculations and Table 5.',flush=True)

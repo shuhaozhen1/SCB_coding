@@ -6,7 +6,7 @@
     "Edema (standardized)",
     "Albumin (standardized)",
     "Prothrombin time (standardized)",
-    "Log ALP (standardized)"
+    "Log alkaline phosphatase (standardized)"
   ],
   "n": 312,
   "N": 1741,
@@ -16,5 +16,7 @@
   "proposed_q": 3.537881231824237,
   "comparator_q": 3.583055671241191,
   "clz_bandwidth_rule": "matched",
-  "mean_bandwidth_scale": 1.25
+  "mean_bandwidth_scale": 1.25,
+  "comparator": "CLZ normalized",
+  "raw_sensitivity": "CLZ raw uses the same fitted curve and critical value with a separate density bandwidth."
 }

@@ -2,9 +2,8 @@
 """Reproduce the current manuscript from retained records or original seeds."""
 from __future__ import annotations
 import argparse
-from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
-import csv,gzip,hashlib,itertools,json,os,platform,sys,time
+import gzip,hashlib,itertools,json,os,platform,sys,time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 for name in ('OPENBLAS_NUM_THREADS','OMP_NUM_THREADS','VECLIB_MAXIMUM_THREADS','MKL_NUM_THREADS'):
@@ -15,6 +14,8 @@ import numpy as np
 from threadpoolctl import threadpool_limits
 import study
 from simulation_table_format import tables
+from report import key, summarize, write_summary, check_summary
+from pbc_results import rebuild_pbc_table
 
 def jsonable(value):
     if isinstance(value,dict):return {str(k):jsonable(v) for k,v in value.items()}
@@ -33,79 +34,51 @@ def reference_records():
     with gzip.open(ROOT/'reference/replications.jsonl.gz','rt',encoding='utf-8') as stream:
         for line in stream:yield json.loads(line)
 
-def key(row):return tuple(row[k] for k in ('scenario','n','m','law','rep'))
-
-def summarize(records,expected_reps=None):
-    groups=defaultdict(list);seen=set()
-    for r in records:
-        k=key(r)
-        if k in seen:raise ValueError('Duplicate dataset: '+str(k))
-        seen.add(k)
-        if r['B']!=(1000 if r['scenario']=='highd' else 2000):raise ValueError('Unexpected multiplier count')
-        for z in r['proposed']:
-            if z['cp'] not in (0,1) or (z.get('failure') and z['cp']):raise ValueError('Invalid failure/coverage convention')
-            if not z.get('failure'):
-                if z['cp']!=int(z['observed_maximum']<=z['q']):raise ValueError('Inconsistent coverage statistic')
-            groups[r['scenario'],r['n'],r['m'],r['law'],z['p']].append((r,z))
-    rows=[]
-    for (scenario,n,m,law,p),values in sorted(groups.items()):
-        R=len(values)
-        if expected_reps and {r['rep'] for r,_ in values}!=set(range(expected_reps)):
-            raise ValueError('Incomplete replication set: '+str((scenario,n,m,law,p)))
-        valid=[z for _,z in values if not z.get('failure')]
-        if not valid:raise ValueError('No valid fits in a cell')
-        cp=float(np.mean([z['cp'] for _,z in values]));aw=float(np.mean([z['aw'] for z in valid]))
-        row=dict(target_p=100 if scenario=='highd' else p,p=p,n=n,m=m,law=law,R=R,B=1000 if scenario=='highd' else 2000,degree=1,grid_start=.15,grid_end=.85,grid_size=51,paper_rule='paper',paper_CP=cp,paper_AW=aw,paper_CP_MCSE=float(np.sqrt(cp*(1-cp)/R)),paper_failures=R-len(valid))
-        if scenario!='highd':
-            comp=[r['comparator'] for r,_ in values];okay=[z for z in comp if not z.get('failure')]
-            if not okay:raise ValueError('No valid comparator fit')
-            row.update(comparator_CP=float(np.mean([z['cp'] for z in comp])),comparator_AW=float(np.mean([z['aw'] for z in okay])),comparator_failures=R-len(okay))
-        else:row.update(comparator_CP='',comparator_AW='',comparator_failures=0)
-        rows.append(row)
-    return rows
-
-def write_summary(rows,path):
-    path.parent.mkdir(parents=True,exist_ok=True)
-    with path.open('w',newline='') as f:
-        writer=csv.DictWriter(f,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
-
 def rebuild_tables(out):
-    rows=summarize(reference_records(),1000)
-    if len(rows)!=90:raise ValueError('Expected all 90 cells')
-    with (ROOT/'reference/paper-summary.csv').open(newline='') as f:
-        expected={(int(r['target_p']),int(r['p']),int(r['n']),int(r['m']),r['law']):r for r in csv.DictReader(f)}
-    for r in rows:
-        old=expected[r['target_p'],r['p'],r['n'],r['m'],r['law']]
-        names=['paper_CP','paper_AW']+(['comparator_CP','comparator_AW'] if r['target_p']!=100 else [])
-        for name in names:
-            expected_value=old[name] or old[old['paper_rule']+'_'+name.removeprefix('paper_')]
-            np.testing.assert_allclose(r[name],float(expected_value),rtol=2e-12,atol=2e-14,err_msg=str((name,r)))
-    out.mkdir(parents=True,exist_ok=True)
-    for name,content in tables(rows).items():
-        expected=(ROOT/'reference/tables'/name).read_text()
-        if content!=expected:raise ValueError('Rendered manuscript table differs: '+name)
-        (out/name).write_text(content)
-    write_summary(rows,out/'rebuilt-summary.csv')
-    write_json(out/'verification.json',dict(passed=True,independent_datasets=72000,cells=90,R=1000,tables_identical=4))
-    print('All 72000 datasets -> 90 summary cells -> four byte-identical manuscript tables.',flush=True)
+    rows = summarize(reference_records(), 1000)
+    check_summary(rows, ROOT / 'reference/paper-summary.csv')
+    out.mkdir(parents=True, exist_ok=True)
+    for name, content in tables(rows).items():
+        data = content.encode('utf-8')
+        if data != (ROOT / 'reference/tables' / name).read_bytes():
+            raise ValueError('Manuscript table differs: ' + name)
+        (out / name).write_bytes(data)
+    write_summary(rows, out / 'rebuilt-summary.csv')
+    rebuild_pbc_table(out)
+    write_json(out / 'verification.json', dict(
+        passed=True, independent_datasets=72000, cells=90, R=1000,
+        coefficient_datasets=36000, scalar_datasets=18000, highd_datasets=18000,
+        upper_cv_selections=sum(r['cv_count_6'] or 0 for r in rows),
+        tables_identical=5))
+    print('Verified 72,000 simulation datasets, 90 cells, Monte Carlo errors, '
+          'and all five LaTeX tables including the PBC comparison.', flush=True)
     return rows
+
 
 def check_hashes():
-    manifest=json.loads((ROOT/'MANIFEST.json').read_text())
-    for name,digest in manifest['sha256'].items():
-        if sha(ROOT/name)!=digest:raise ValueError('Changed or missing release input: '+name)
-    frozen=json.loads((ROOT/'reference/engine-source-hashes.json').read_text())
-    for name,digest in frozen.items():
-        if sha(ROOT/'code'/name)!=digest:raise ValueError('Numerical engine changed: '+name)
-    print('Release input hashes and all 15 unchanged numerical engines verified.',flush=True)
+    manifest = json.loads((ROOT / 'MANIFEST.json').read_text())
+    for name, digest in manifest['sha256'].items():
+        if sha(ROOT / name) != digest:
+            raise ValueError('Changed or missing release input: ' + name)
+    engines = json.loads((ROOT / 'reference/engine-source-hashes.json').read_text())
+    for name, digest in engines.items():
+        if sha(ROOT / 'code' / name) != digest:
+            raise ValueError('Numerical code changed: ' + name)
+    print('Release input and numerical source hashes verified.', flush=True)
+
 
 def compare(actual,expected):
+    if actual.get('stage') != expected.get('stage'):raise ValueError('Different simulation stream')
     for name in ('scenario','n','m','law','rep','B'):
         if actual[name]!=expected[name]:raise ValueError('Metadata mismatch: '+name)
     def match(a,b):
         if bool(a.get('failure'))!=bool(b.get('failure')):raise ValueError('Failure status changed')
         if a['cp']!=b['cp']:raise ValueError('Coverage indicator changed')
         if not a.get('failure'):
+            for name in ('J', 'h_index', 'invalid_cv_candidates'):
+                if a.get(name) != b.get(name):raise ValueError('Selection changed: ' + name)
+            if 'cv_losses' in b:
+                np.testing.assert_allclose(a['cv_losses'], b['cv_losses'], rtol=5e-7, atol=5e-8)
             for name in ('aw','q','observed_maximum','h'):
                 if name in a and name in b:np.testing.assert_allclose(a[name],b[name],rtol=5e-7,atol=5e-8,err_msg=name)
     for a,b in zip(actual['proposed'],expected['proposed'],strict=True):
@@ -133,7 +106,7 @@ def replay(workers,all_cells=False):
 
 def simulate(args):
     out=args.output;out.mkdir(parents=True,exist_ok=True)
-    config=dict(version=1,driver_sha256=sha(Path(__file__)),critical_bank_sha256=sha(ROOT/'reference/clz-critical-values.json'),scenarios=args.scenarios,n=args.n,m=args.m,laws=args.laws,reps=args.reps,seed_namespaces=dict(coefficient_scalar=[20261018,771211,2],highd=[20261018,184700]),engines={p.name:sha(p) for p in sorted((ROOT/'code').glob('*.py'))})
+    config=dict(version=2,driver_sha256=sha(Path(__file__)),critical_bank_sha256=sha(ROOT/'reference/clz-critical-values.json'),scenarios=args.scenarios,n=args.n,m=args.m,laws=args.laws,reps=args.reps,seed_namespaces=dict(coefficient=[20261018,771211,2],scalar=[20261018,771211,3],highd=[20261018,184700]),engines={p.name:sha(p) for p in sorted((ROOT/'code').glob('*.py'))})
     config_path=out/'run-config.json'
     if config_path.exists() and json.loads(config_path.read_text())!=config:raise ValueError('Resume config/source mismatch; choose a new output folder')
     write_json(config_path,config)
@@ -153,7 +126,7 @@ def simulate(args):
             if i%50==0 or i==len(jobs):print(i,'/',len(jobs),'new datasets;',round(time.monotonic()-start,1),'seconds',flush=True)
     rows=summarize(done.values(),args.reps);write_summary(rows,out/'summary.csv')
     if args.reps==1000 and len(rows)==90:
-        for name,text in tables(rows).items():(out/name).write_text(text)
+        for name,text in tables(rows).items():(out/name).write_bytes(text.encode('utf-8'))
     print('Saved',len(done),'independent datasets and',len(rows),'cells to',out,flush=True)
 
 def calibrate(args):
@@ -185,16 +158,24 @@ def calibrate(args):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);sub=ap.add_subparsers(dest='command',required=True)
-    c=sub.add_parser('check',help='Hashes, all records, all four manuscript tables, optional seed replays');c.add_argument('--replay',action='store_true');c.add_argument('--all-cells',action='store_true');c.add_argument('--workers',type=int,default=2)
+    c=sub.add_parser('check',help='Hashes, all records, all five manuscript tables, optional seed replays');c.add_argument('--replay',action='store_true');c.add_argument('--all-cells',action='store_true');c.add_argument('--workers',type=int,default=2)
     t=sub.add_parser('tables');t.add_argument('--output',type=Path,default=ROOT/'generated/tables')
     r=sub.add_parser('replay');r.add_argument('--all-cells',action='store_true');r.add_argument('--workers',type=int,default=2)
     s=sub.add_parser('simulate');s.add_argument('--scenarios',nargs='+',choices=study.SCENARIOS,default=list(study.SCENARIOS));s.add_argument('--n',nargs='+',type=int,choices=[200,400],default=[200,400]);s.add_argument('--m',nargs='+',type=int,choices=[5,20,80],default=[5,20,80]);s.add_argument('--laws',nargs='+',choices=study.LAWS,default=list(study.LAWS));s.add_argument('--reps',type=int,default=1000);s.add_argument('--workers',type=int,default=4);s.add_argument('--output',type=Path,default=ROOT/'generated/simulations')
     f=sub.add_parser('figures');f.add_argument('--regenerate-simulations',action='store_true');f.add_argument('--output',type=Path,default=ROOT/'generated/figures')
     p=sub.add_parser('realdata');p.add_argument('--output',type=Path,default=ROOT/'generated/realdata')
     k=sub.add_parser('calibrate-clz');k.add_argument('--draws',type=int,default=200000);k.add_argument('--workers',type=int,default=4);k.add_argument('--output',type=Path,default=ROOT/'generated/clz-reference')
+    b=sub.add_parser('bandwidths', help='Reconstruct the coefficient pilot and scalar sensitivity experiment')
+    b.add_argument('--workers',type=int,default=4)
+    b.add_argument('--reps',type=int,help='Override the original sample counts for a smoke test')
+    b.add_argument('--output',type=Path,default=ROOT/'generated/bandwidths')
     args=ap.parse_args()
+    if hasattr(args,'output'):
+        dest=args.output.resolve()
+        if dest == ROOT or any(dest.is_relative_to(ROOT / d) for d in ('code','reference','tests','data')):
+            ap.error('Choose an output folder separate from the release inputs')
     if hasattr(args,'workers') and args.workers<1:ap.error('--workers must be positive')
-    if hasattr(args,'reps') and args.reps<1:ap.error('--reps must be positive')
+    if getattr(args,'reps',None) is not None and args.reps<1:ap.error('--reps must be positive')
     with threadpool_limits(limits=1):
         if args.command=='check':
             check_hashes();rebuild_tables(ROOT/'generated/tables')
@@ -203,8 +184,15 @@ def main():
         elif args.command=='replay':replay(args.workers,args.all_cells)
         elif args.command=='simulate':simulate(args)
         elif args.command=='calibrate-clz':calibrate(args)
+        elif args.command=='bandwidths':
+            from bandwidth_studies import run
+            run(args.output,args.workers,args.reps)
         else:
             import plotting
-            if args.command=='figures':plotting.figures(args.output,args.regenerate_simulations)
+            if args.command=='figures':
+                import sampling_transitions
+                sampling_transitions.draw(args.output/'sampling_transitions.pdf')
+                plotting.figures(args.output,args.regenerate_simulations)
+                print('Figure 1 and the six empirical figures are in', args.output)
             elif args.command=='realdata':plotting.realdata(args.output)
 if __name__=='__main__':main()

@@ -1,15 +1,11 @@
-"""Reproducible full-domain PBC comparisons; no publication-source edits.
-
-Run from the repository root with single-threaded BLAS:
-  revision/.venv/bin/python revision2/code/analyze_pbc_comparisons.py run
-  revision/.venv/bin/python revision2/code/analyze_pbc_comparisons.py redraw
+"""PBC comparisons for the manuscript. Run python reproduce.py realdata.
 
 All proposed fits and observed-time residual fits are local linear. The main
 CLZ comparison matches the proposed regression bandwidth; the original pooled
 LOSO CV selector remains available with --clz-bandwidth-rule cv. Mean fits use
 a fixed 1.25-fold bandwidth increase for smoother trajectories. Neither rule
-is selected using relative width or statistical significance. The literal CLZ
-variance and a separate density-normalization sensitivity are retained.
+is selected using relative width or statistical significance. Figure 3 uses
+density-normalized moments, and Table 5 also shows the raw calculation.
 """
 from __future__ import annotations
 
@@ -31,7 +27,9 @@ import numpy as np
 import pandas as pd
 from threadpoolctl import threadpool_limits
 
-from analyze_pbc import prepare, intervals, LABELS
+from analyze_pbc import prepare, intervals
+from normalized_clz import normalized_clz_fit
+from pbc_results import LABELS, endpoint_diagnostic, followup_summary
 from scb_core import LocalLinear, WindowSums, bandwidth
 from optimized_vcm_engine import multiplier_band
 from optimized_cai_hu import fit_cai_hu, spline_basis
@@ -53,7 +51,7 @@ CAUTIONS = [
     "Observed visits and complete cases are analyzed descriptively; informative visits/missingness are not corrected.",
     "CLZ is a scalar sparse-sampling procedure; the six-coefficient construction uses Bonferroni.",
     "CLZ full-domain curves are a numerical extension: the paper does not supply a dedicated local-linear equivalent-kernel calibration at the endpoints of observed support.",
-    "The literal CLZ raw-moment variance has an additional density factor under nonuniform times. A formula sensitivity is saved separately, not used in the main plot.",
+    "The raw-moment sensitivity calculation includes a separate density factor. Figure 3 uses normalized moments.",
     "Pooled comparator and equal-subject proposed smoothers can have different observed-visit targets when visit counts are informative.",
     "No confidence-coverage or causal-effect claim is established from this single real dataset.",
 ]
@@ -115,7 +113,8 @@ def describe_curves(beta,se,q,labels):
 
 def source_metadata():
     names=("analyze_pbc_comparisons.py","analyze_pbc.py","scb_core.py",
-           "optimized_vcm_engine.py","optimized_cai_hu.py","clz_source_audit.py")
+           "optimized_vcm_engine.py","optimized_cai_hu.py","clz_source_audit.py",
+           "normalized_clz.py","optimized_clz_fit.py","pbc_results.py")
     return dict(source_sha256={name:sha(ROOT/"code"/name) for name in names},
                 raw_csv_sha256=sha(ROOT/"data/pbcseq.csv"),
                 grid=GRID.tolist(),grid_size=len(GRID),observation_domain=[0,1],
@@ -230,10 +229,15 @@ def vcm(raw):
     assert cv_chosen==float(h_candidates[np.argmin(loss)])
     chosen=h if CLZ_BANDWIDTH_RULE=='matched' else cv_chosen
     if CLZ_BANDWIDTH_RULE=='matched':assert chosen==h
-    beta,se,residual,b=clz_fit(model,GRID,chosen)
+    beta,se,residual=normalized_clz_fit(model,GRID,chosen)
     ref,q,ref_meta,first_t,first_eta=clz_reference(len(model.t),chosen)
+    # Use a separate density estimate only for the raw-moment sensitivity.
+    raw_beta,raw_se,raw_residual,b=clz_fit(model,GRID,chosen)
     density=WindowSums(model.t,np.ones(len(model.t)),2).moment(GRID,b,0)/len(model.t)
-    sensitivity_se=se*np.sqrt(density[:,None])
+    np.testing.assert_allclose(beta,raw_beta,rtol=5e-7,atol=5e-8)
+    np.testing.assert_allclose(residual,raw_residual,rtol=5e-7,atol=5e-8)
+    np.testing.assert_allclose(se,raw_se*np.sqrt(density[:,None]),rtol=5e-7,atol=5e-8)
+    endpoint_diagnostic(OUT,model,chosen,beta,residual,q,se)
     pooled=LocalLinear(model.sid,model.t,model.x,model.y,weighting='observation')
     ps=support(model,h);cs=support(pooled,chosen)
     arrays=dict(grid=GRID,days=GRID*HORIZON,proposed_estimate=ours['beta'],proposed_se=ours['se'],
@@ -246,8 +250,7 @@ def vcm(raw):
                 comparator_h_candidates=h_candidates,comparator_cv_losses=loss,density=density,
                 comparator_cv_rank_valid=np.array([z['all_deleted_designs_valid'] for z in rank_diagnostics]),
                 comparator_cv_invalid_design_count=np.array([z['invalid_deleted_designs'] for z in rank_diagnostics]),
-                density_sensitivity_se=sensitivity_se,density_sensitivity_lower=beta-q*sensitivity_se,
-                density_sensitivity_upper=beta+q*sensitivity_se,
+                raw_se=raw_se,raw_lower=beta-q*raw_se,raw_upper=beta+q*raw_se,
                 reference_first_uniform_times=first_t,reference_first_gaussian_marks=first_eta,
                 observation_subject_id=model.sid,observation_time=model.t,
                 observation_x=model.x,observation_y=model.y,
@@ -258,7 +261,7 @@ def vcm(raw):
               center=center,scale=scale,proposed_h=h,proposed_h_days=h*HORIZON,
               proposed_q=ours['q'],proposed_seed=530106,
               proposed_calibration='All6 coefficients and201 full-domain points jointly at.95',
-              comparator='CLZ literal printed scalar procedure + Bonferroni',
+              comparator='CLZ normalized with Bonferroni adjustment',
               comparator_level=CLZ_LEVEL,comparator_q=q,comparator_h=chosen,comparator_c=chosen,
               comparator_bandwidth_rule=CLZ_BANDWIDTH_RULE,
               comparator_bandwidth_explanation='Same h as proposed; all coefficient/residual/design/score-moment fits share h' if CLZ_BANDWIDTH_RULE=='matched' else 'Whole-subject prediction CV; common estimation bandwidth',
@@ -273,10 +276,10 @@ def vcm(raw):
               comparator_cv_rule='Predeclared21 log-spaced points[.5h0,2h0], h0 depends only on retained subject counts; exact LOSO prediction squared error over every observed visit; first minimum',
               comparator_reference=ref_meta,proposed_support=support_summary(ps),comparator_support=support_summary(cs),
               density_range=[float(density.min()),float(density.max())],
-              density_sensitivity='Formula sensitivity only: replace raw moments by conditional moments; same estimate,h,q, but se multiplied by sqrt(fhat). Not original printed CLZ; excluded from main comparison figure.',
+              density_sensitivity='Raw CLZ standard errors equal normalized standard errors divided by sqrt(fhat). The estimate, h and q are fixed.',
               proposed_curves=describe_curves(ours['beta'],ours['se'],ours['q'],labels),
               comparator_curves=describe_curves(beta,se,q,labels),
-              density_sensitivity_curves=describe_curves(beta,sensitivity_se,q,labels))
+              density_sensitivity_curves=describe_curves(beta,raw_se,q,labels))
     save('pbc_vcm_comparison',arrays,meta,retained)
     return meta
 
@@ -391,14 +394,16 @@ def draw(prefix,filename):
         ax.plot(a['grid'],a['comparator_estimate'][:,k],color='#8E483C',ls='-.',lw=.85)
         if p==6:ax.axhline(0,color='.4',ls=':',lw=.65)
         ax.set_xlim(0,1);ax.set_xticks([0,.5,1]);ax.set_xlabel(r'$t$ (days /3000)')
-        ax.set_title(f'({chr(97+k)}) '+meta['labels'][k].replace(' (standardized)','\n(standardized)'),loc='left')
+        letter = f'({chr(97+k)}) ' if p>1 else ''
+        ax.set_title(letter+meta['labels'][k].replace(' (standardized)','\n(standardized)'),loc='left')
         ax.spines[['top','right']].set_visible(False);ax.grid(axis='y',color='.90',lw=.4)
         ax.tick_params(length=2.5);ax.margins(y=.06)
     comparator='CLZ' if p==6 else 'Cai–Hu'
+    comp_band='CLZ normalized Bonferroni band' if p==6 else comparator+(' Bonferroni band' if p>1 else ' 95% band')
     legend=[Line2D([],[],color='#163F5B',lw=1.1,label='Proposed estimate'),
             Line2D([],[],color='#8E483C',ls='-.',lw=.9,label=comparator+' estimate'),
-            Patch(facecolor='#CFDFEA',label='Proposed joint 95% band'),
-            Line2D([],[],color='#8E483C',ls='--',lw=.9,label=comparator+(' Bonferroni band' if p>1 else ' 95% band'))]
+            Patch(facecolor='#CFDFEA',label='Proposed joint 95% band' if p>1 else 'Proposed 95% band'),
+            Line2D([],[],color='#8E483C',ls='--',lw=.9,label=comp_band)]
     fig.legend(handles=legend,loc='lower center',ncol=2,frameon=False,fontsize=8)
     fig.tight_layout(rect=[0,.10 if p==6 else .15 if p==4 else .22,1,1])
     for ext in ('.pdf','.png'):
@@ -420,6 +425,7 @@ def run():
                     nonuniform_visit_times=True,raw_csv_sha256=sha(ROOT/'data/pbcseq.csv'))
     summaries=[vcm(raw),means(raw,False),means(raw,True)]
     sensitivity_result=sensitivity(raw)
+    data_audit['followup']=followup_summary(raw)
     data_audit['analyses']=[{k:z[k] for k in ('analysis','n','N','mH','min_count','max_count')} for z in summaries]
     data_audit['joint_mean_vs_vcm_rows_equal']=summaries[2]['same_retained_rows_as_vcm']
     write_json(OUT/'comparison-data-audit.json',data_audit)

@@ -1,33 +1,35 @@
-# Functional simultaneous confidence bands
+# Simultaneous confidence bands for functional varying-coefficient models
 
-The current manuscript's self-contained reproduction release is in
-**[`reproducibility/`](reproducibility/README.md)**.
-
-It contains the current local-linear varying-coefficient and functional-mean
-procedures, CLZ and Cai--Hu comparisons, the public PBC snapshot, original
-random seeds, full-precision plotting inputs, and compressed records for all
-72,000 independent simulation datasets. One command rebuilds all 90 design
-cells and the four manuscript simulation tables from the retained records.
+The [reproduction package](reproducibility/README.md) contains the code, public
+PBC data, random streams and retained results for all five tables and seven
+figures. It runs independently of the other directories in this repository.
 
 ```bash
 cd reproducibility
 python -m pip install -r requirements-lock.txt
 python reproduce.py check
-python -m pytest tests -q
+python reproduce.py figures
 ```
 
-For complete Monte Carlo reconstruction, seed replays, figure regeneration and
-real-data analysis, follow the [reproduction instructions](reproducibility/README.md).
-New output is written under `reproducibility/generated/`; reference results are
-not overwritten. The main studies target one coefficient, five coefficients
-jointly, a scalar mean, and high-dimensional means with coordinate-specific
-functional errors and nested dimensions 50 and 100.
+The first check rebuilds Tables 1–4 from 72,000 simulated datasets and Table 5
+from the PBC regression bands. The figures command draws the sampling diagram
+and all six empirical figures. Outputs are written to `reproducibility/generated/`.
 
-The older top-level `scb/`, `comparators/`, `simulations/`, `realdata/`,
-`results/` and `manuscript/` directories are retained as historical versions.
-Their former commands, formulas and summaries are **not** the current paper's
-reproduction pipeline. The [previous README](docs/legacy_implementation_README.md)
-is retained for that history.
+| Paper results | Files |
+| --- | --- |
+| Tables 1–4, including Monte Carlo standard errors for average width | [90 simulation cells](reproducibility/reference/paper-summary.csv) |
+| Bandwidth studies | [Coefficient pilot reconstruction](reproducibility/reference/bandwidth/coefficient-pilot.csv) and [scalar sensitivity](reproducibility/reference/bandwidth/scalar-sensitivity.csv) |
+| Table 5 and PBC regression diagnostics | [LaTeX table](reproducibility/reference/tables/pbc.tex) and [implementation](reproducibility/code/pbc_results.py) |
+| Figure 1 | [Sampling thresholds](reproducibility/code/sampling_transitions.py) |
+| Figures 2–7 | [Plotting inputs](reproducibility/reference/plotdata/) and [drawing code](reproducibility/code/plotting.py) |
 
-Code license: [MIT](LICENSE). Public data provenance and upstream notice are
-included in [`reproducibility/data/`](reproducibility/data/).
+The [detailed instructions](reproducibility/README.md) also cover refitting the
+PBC models, regenerating simulation illustrations and running the Monte Carlo
+study from seeds.
+
+The top-level `manuscript/`, `results/`, `simulations/`, `scb/`, `comparators/`,
+`realdata/`, `data/`, `tests/` and earlier [documentation](docs/legacy_implementation_README.md)
+are historical material. Use the code, data and dependency specifications
+inside `reproducibility/` for the current article.
+
+[MIT license](LICENSE) · [Data provenance and upstream notice](reproducibility/data/)
